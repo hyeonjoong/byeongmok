@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>byeongmok: @@SESSION@@</title>
+<style>
+:root { color-scheme: light dark; --bg: #fff; --ink: #191919; --soft: #666; --line: #ddd; --lane: #f5f5f5;
+  --model: #257de0; --tool: #f47230; --person: #00b894; --agents: #6a4ce2; --api: #ec4647; --idle: #b5b5b5; }
+@media (prefers-color-scheme: dark) { :root { --bg: #191919; --ink: #efefef; --soft: #a3a3a3; --line: #3a3a3a; --lane: #242424;
+  --model: #338ced; --tool: #e76624; --person: #00a888; --agents: #9887ef; --api: #eb6263; --idle: #6b6b6b; } }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 1200px; padding: 20px 16px 60px; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+h1 { font-size: 20px; margin: 0; overflow-wrap: anywhere; }
+h2 { font-size: 16px; margin: 32px 0 8px; }
+h3 { font-size: 15px; margin: 0; overflow-wrap: anywhere; }
+p { margin: 4px 0; max-width: 75ch; }
+.soft, .save { color: var(--soft); }
+.model { --c: var(--model); } .tool { --c: var(--tool); } .person { --c: var(--person); }
+.agents { --c: var(--agents); } .api { --c: var(--api); } .idle { --c: var(--idle); }
+.k { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--c); margin-right: 8px; }
+table { border-collapse: collapse; width: 100%; max-width: 820px; }
+th, td { text-align: left; font-weight: normal; padding: 3px 12px 3px 0; }
+td { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+td.bar { width: 35%; text-align: left; padding-right: 0; }
+td.bar span { display: block; height: 10px; min-width: 1px; border-radius: 0 3px 3px 0; background: var(--c); }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 18px; list-style: none; padding: 0; margin: 0 0 8px; font-size: 13px; color: var(--soft); }
+.zoom { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 13px; color: var(--soft); }
+.zoom input { width: 180px; accent-color: var(--model); }
+#detail { min-height: 5.2em; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; overflow-wrap: anywhere; font-size: 14px; }
+#scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
+#scroll:focus-visible { outline: 2px solid var(--model); outline-offset: 2px; }
+#inner { position: relative; min-width: 100%; padding: 0 12px 10px; }
+.axis { position: relative; height: 22px; font-size: 11px; color: var(--soft); }
+.axis span { position: absolute; bottom: 2px; padding-left: 3px; border-left: 1px solid var(--line); white-space: nowrap; }
+.name { position: sticky; left: 12px; display: inline-block; max-width: min(80vw, 600px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--soft); margin-top: 6px; vertical-align: bottom; }
+.lane { position: relative; height: 20px; background: var(--lane); border-radius: 3px; }
+.lane.more { margin-top: 2px; }
+.lane b { position: absolute; top: 2px; bottom: 2px; min-width: 2px; background: var(--c); border-radius: 2px; box-shadow: inset -1px 0 0 var(--lane); cursor: pointer; }
+.lane b.idle { background: repeating-linear-gradient(135deg, var(--idle) 0 2px, transparent 2px 6px); }
+.lane b.on { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 2; }
+ol, ul { padding-left: 22px; } ol li { margin: 0 0 16px; }
+code { display: block; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; background: var(--lane); padding: 4px 8px; margin: 4px 0; border-radius: 4px; overflow-wrap: anywhere; }
+@media (max-width: 560px) { td.bar, th.bar { display: none; } th, td { padding-right: 8px; } td:nth-child(3) { padding-right: 0; } }
+</style>
+</head>
+<body>
+<h1>Session @@SESSION@@</h1>
+<p class="soft">Started @@START@@. Total @@TOTAL@@. Estimated savings in the main agent: @@SAVED@@.</p>
+<h2>Where the time went</h2>
+<table><tbody>@@PARTS@@</tbody></table>
+<h2>Timeline</h2>
+<ul class="legend">@@LEGEND@@</ul>
+<label class="zoom">Zoom <input id="zoom" type="range" min="0" max="100" value="0"></label>
+<div id="detail" role="status" aria-live="polite">Point at or tap a block. With the keyboard: focus the timeline, left and right move along a lane, up and down change the lane, plus and minus zoom.</div>
+<div id="scroll" tabindex="0" role="application" aria-label="Timeline. Arrow keys move between blocks."><div id="inner"><div class="axis" aria-hidden="true">@@TICKS@@</div></div></div>
+<h2>What to fix</h2>
+<ol>@@FOUND@@</ol>
+@@NOTES@@
+<script id="data" type="application/json">@@DATA@@</script>
+<script>
+"use strict";
+const lanes = JSON.parse(document.getElementById("data").textContent);
+const inner = document.getElementById("inner"), scroll = document.getElementById("scroll");
+const detail = document.getElementById("detail"), zoom = document.getElementById("zoom");
+const dom = [];
+let lane = 0, at = -1, on = null, pinned = false;
+const time = ms => {
+  if (ms < 60000) return (ms / 1000).toFixed(1) + " s";
+  const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return (h ? h + " h " : "") + m + " min " + String(s % 60).padStart(2, "0") + " s";
+};
+lanes.forEach((l, i) => {
+  if (l.name) { const n = document.createElement("div"); n.className = "name"; n.textContent = l.name; inner.append(n); }
+  const row = document.createElement("div");
+  row.className = l.name ? "lane" : "lane more";
+  dom.push(l.blocks.map((b, j) => {
+    const e = document.createElement("b");
+    e.className = b[2][0]; e.style.left = b[6] * 100 + "%"; e.style.width = b[7] * 100 + "%";
+    e.dataset.at = i + "," + j; row.append(e); return e;
+  }));
+  inner.append(row);
+});
+function laneName(i) { while (i > 0 && !lanes[i].name) i--; return lanes[i].name; }
+function show(i, j, move) {
+  const b = lanes[i].blocks[j];
+  if (!b) return;
+  if (on) on.classList.remove("on");
+  lane = i; at = j; on = dom[i][j]; on.classList.add("on");
+  const lines = [laneName(i) + ": " + b[3], "From " + time(b[0]) + " for " + time(b[1]) + (b[2][1] === b[3] ? "" : ", " + b[2][1])];
+  if (b[5] !== null && Math.abs(b[5] - b[1]) >= 100) lines[1] += ". Charged " + time(b[5]) + ", the rest ran beside something else";
+  if (b[4]) lines.push(b[4]);
+  detail.replaceChildren(...lines.map(t => { const p = document.createElement("div"); p.textContent = t; return p; }));
+  if (move) {
+    const left = on.offsetLeft, right = left + on.offsetWidth;
+    if (left < scroll.scrollLeft || right > scroll.scrollLeft + scroll.clientWidth) scroll.scrollLeft = left - scroll.clientWidth / 3;
+    on.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+const find = e => e.target.dataset && e.target.dataset.at ? e.target.dataset.at.split(",").map(Number) : null;
+inner.addEventListener("pointerover", e => { const f = find(e); if (f && !pinned) show(f[0], f[1]); });
+inner.addEventListener("click", e => { const f = find(e); pinned = !!f; if (f) show(f[0], f[1]); });
+function nearest(i, t) {
+  let best = 0, d = Infinity;
+  lanes[i].blocks.forEach((b, j) => { const x = Math.max(b[0] - t, t - b[0] - b[1], 0); if (x < d) { d = x; best = j; } });
+  return best;
+}
+scroll.addEventListener("keydown", e => {
+  const go = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity }[e.key], up = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (go !== undefined) {
+    const n = lanes[lane].blocks.length;
+    show(lane, Math.max(0, Math.min(n - 1, at < 0 ? 0 : at + go)), true);
+  } else if (up) {
+    let i = lane + up;
+    while (lanes[i] && !lanes[i].blocks.length) i += up;
+    if (lanes[i]) { const b = lanes[lane].blocks[Math.max(at, 0)]; show(i, nearest(i, b ? b[0] + b[1] / 2 : 0), true); }
+  } else if (e.key === "+" || e.key === "=" || e.key === "-") {
+    zoom.value = Number(zoom.value) + (e.key === "-" ? -10 : 10); resize();
+  } else if (e.key === "Escape") { pinned = false; return; } else return;
+  pinned = true; e.preventDefault();
+});
+function resize() {
+  const mid = (scroll.scrollLeft + scroll.clientWidth / 2) / inner.offsetWidth;
+  inner.style.width = 100 * Math.pow(200, zoom.value / 100) + "%";
+  if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
+  else scroll.scrollLeft = mid * inner.offsetWidth - scroll.clientWidth / 2;
+}
+zoom.addEventListener("input", resize);
+</script>
+</body>
+</html>
