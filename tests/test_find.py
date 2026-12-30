@@ -48,6 +48,19 @@ def repeat(command="cargo build", edit=False, second="ok") -> Script:
     return s.call(23, "m3", "b", "Bash", command=command).result(43, "b", second).say(44, "m4")
 
 
+def test_many_look_ups_in_a_row_are_quick(tmp_path):
+    n = 3000
+    s = Script().person(0, "Read " + " ".join(f"src/file{i}.py" for i in range(n)))
+    for i in range(n):
+        s.call(2 * i + 1, f"m{i}", f"c{i}", "Read", file_path=f"/w/src/file{i}.py").result(2 * i + 1.5, f"c{i}", "x = 1\n" * 50)
+    p = s.write(tmp_path / "a.jsonl")
+    start = time.process_time()
+    (f,) = session(p)["findings"]
+    assert time.process_time() - start < 6  # 1 s where 0.1.0 needed 9 s
+    # all reads but one, 0.5 s each, and a turn of 1.5 s for each message but the first
+    assert f["saved_ms"] == (n - 1) * 500 + (n - 1) * 1500 and f["title"].startswith("3000 independent")
+
+
 def test_repeated_command(tmp_path):
     assert found(tmp_path, repeat())["same command again"]["saved_ms"] == 20_000
     assert "same command again" not in found(tmp_path, repeat(edit=True))
@@ -113,6 +126,17 @@ def test_large_output_claims_no_time(tmp_path):
         ("pip install -e .", "install", False),
         ("npm run build", "build", False),
         ("sleep 30; gh run view", "sleep", False),
+        ("cat > t.py <<'E'\nsleep 50\nE\npytest", "test", True),
+        ("cat <<-E | pytest\nx\n\tE", "test", True),
+        ('git commit -m "$(cat <<\'EOF\'\nit\'s\nEOF\n)" && pytest', "test", True),
+        ("grep a <<< b; pytest", "test", True),
+        ("cd /w\nsleep 40", "sleep", False),
+        ("cat > a <<E\npip install x", "shell", False),
+        ("makeinfo a.texi", "shell", False),
+        ("make-thing", "shell", False),
+        ("make -j 4", "build", False),
+        ("cargo test -p money", "test", False),
+        ("pytest -p no:cacheprovider", "test", True),
         ("until test -f x; do sleep 5; done", "shell", False),
     ],
 )

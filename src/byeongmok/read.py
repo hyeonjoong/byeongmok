@@ -99,6 +99,7 @@ class Agent:
     bad_lines: int = 0
     backwards: int = 0  # records much older than one written before them
     inline_sidechain: int = 0
+    copied: int = 0  # records left out because a file read before has them too
     versions: set[str] = field(default_factory=set)
 
 
@@ -150,10 +151,11 @@ def _finish(call: Call, at: int, row: dict, block: dict) -> None:
         call.permission = "asked" if p.get("source") == "user_temporary" or p.get("grantScope") else "rule"
 
 
-def read(path: Path, name: str = "main agent", sub: bool = False) -> Agent:
+def read(path: Path, name: str = "main agent", sub: bool = False, done: set[str] | None = None) -> Agent:
+    """done holds the ids of records in files read before. Those are left out here, and the new ids are added to it."""
     rows: list[tuple[int, dict]] = []
     seen: set[str] = set()
-    bad = inline = backwards = newest = 0
+    bad = inline = backwards = newest = copied = 0
     try:
         with path.open(encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -178,18 +180,27 @@ def read(path: Path, name: str = "main agent", sub: bool = False) -> Agent:
                     continue
                 if uuid:
                     seen.add(uuid)
+                if done and uuid in done:
+                    copied += 1
+                    continue
                 backwards += at < newest - 60_000
                 newest = max(newest, at)
                 rows.append((at, row))
     except OSError as e:
         raise ReadError(f"{path.name} cannot be read: {e.strerror or e}") from e
     talk = [at for at, r in rows if r["type"] in ("user", "assistant")]
+    if not talk and copied:
+        raise ReadError(f"{path.name} has only records that another file has too.")
+    if not talk and inline:
+        raise ReadError(f"{path.name} has only records of a subagent. Give the file of the main session.")
     if not talk:
         raise ReadError(f"{path.name} has no messages with a time, so there is nothing to measure.")
+    if done is not None:
+        done |= seen
     rows.sort(key=lambda x: x[0])  # parallel records are not always written in order; the sort keeps ties as they were
     first, last = min(talk), max(talk)
     rows = [(at, r) for at, r in rows if first <= at <= last]
-    a = Agent(name, first, last, bad_lines=bad, backwards=backwards, inline_sidechain=inline)
+    a = Agent(name, first, last, bad_lines=bad, backwards=backwards, inline_sidechain=inline, copied=copied)
     calls: dict[str, Call] = {}
     waiting: dict[str, Call] = {}  # no result yet
     ready = first  # since when the model could have been working
@@ -285,12 +296,12 @@ def read(path: Path, name: str = "main agent", sub: bool = False) -> Agent:
     return a
 
 
-def read_session(path: Path) -> tuple[Agent, list[Agent], int]:
+def read_session(path: Path, done: set[str] | None = None) -> tuple[Agent, list[Agent], int]:
     """The main agent, its subagents in order of start, and how many subagent files could not be used."""
-    main, subs, skipped = read(path), [], 0
+    main, subs, skipped = read(path, done=done), [], 0
     for f in sorted((path.parent / path.stem / "subagents").rglob("agent-*.jsonl")):
         try:
-            s = read(f, sub=True)
+            s = read(f, sub=True, done=done)
         except ReadError:
             skipped += 1
             continue

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "byeongmok"
-version = "0.1.0"
+version = "0.1.1"
 description = "A profiler for Claude Code sessions: splits wall time into parts that add up, and shows what to fix."
 readme = "README.md"
 license = "MIT"

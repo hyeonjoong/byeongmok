@@ -77,7 +77,9 @@ def test_shipped_example_is_current(tmp_path):
 
 def test_summary_of_a_folder(path, capsys, tmp_path):
     (tmp_path / "empty.jsonl").write_text("{}\n", encoding="utf-8")
-    write_example(tmp_path / "second")
+    second = write_example(tmp_path / "second")
+    for f in (second, second.parent / "example" / "subagents" / "agent-a1.jsonl"):  # another session, not a copy
+        f.write_text(f.read_text(encoding="utf-8").replace('"uuid": "', '"uuid": "z'), encoding="utf-8")
     assert main([str(tmp_path), "--json"]) == 0
     d = json.loads(capsys.readouterr().out)
     assert d["total_ms"] == 2 * 1_557_800 and d["unreadable"] == 1 and len(d["sessions"]) == 2

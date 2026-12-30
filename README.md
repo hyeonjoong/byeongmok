@@ -98,7 +98,7 @@ Estimates use only time that was charged to those calls, so a command that ran b
 
 ## Tested
 
-- 389 tests. One session was worked out by hand and all of its parts and estimates are compared. The dividing rule is compared with a plain version that goes millisecond by millisecond, on 150 random cases, and 150 random sessions with nonsense in them must still add up.
+- 406 tests. One session was worked out by hand and all of its parts and estimates are compared. The dividing rule is compared with a plain version that goes millisecond by millisecond, on 150 random cases, and 150 random sessions with nonsense in them must still add up.
 - Seven short real sessions with Claude Haiku: the total was within 0.1 s of the duration that Claude Code itself reported, and model time within 0.15 s of its API time.
 - A small check of the estimates: three sessions with a repeated command and three reads in a row, and three without them. The estimate for the two was 9.5 s on average, the real difference 10.1 s. The task was made for this, so it says little about ordinary work. The estimates for tests, sleep and permission were not checked this way.
 - The page was looked at in Chrome, light, dark and 390 pixels wide, and its keyboard control was run there.
@@ -108,7 +108,7 @@ Estimates use only time that was charged to those calls, so a command that ran b
 - Claude Code only. Subagents are read from their own files. Older versions wrote them into the main file, and those are left out with a note.
 - "Independent" is judged by whether a path or address had been mentioned before. The model may still have had a reason to wait.
 - Changes made by shell commands, by subagents or outside the session are not seen when a command is called a repeat.
-- When a session was copied into a new file, for example by a fork, a summary counts the copied part in both files.
+- When a session was copied into a new file, for example by a fork, a summary counts the copied part once, in the file that was changed least recently. The pause between the copy and the first new message is not counted there. A single session is always shown whole.
 - `--html` replaces an older page of byeongmok, but no other file.
 - Known kinds of secrets are masked by pattern, which can miss some. Use `--no-text` before you share anything.
 

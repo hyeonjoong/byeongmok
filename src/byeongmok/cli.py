@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 from . import __version__
@@ -16,6 +17,16 @@ from .report import session, session_text, summary, summary_text
 def projects() -> Path:
     base = os.environ.get("CLAUDE_CONFIG_DIR")
     return (Path(base) if base else Path.home() / ".claude") / "projects"
+
+
+def project_folder(folder: str) -> Path:
+    """Where Claude Code keeps the sessions of a folder. It puts a dash for each UTF-16 unit that is not a letter or digit."""
+    name = re.sub(r"[^A-Za-z0-9]", lambda m: "--" if ord(m[0]) > 0xFFFF else "-", unicodedata.normalize("NFC", folder))
+    if len(name) <= 200:
+        return projects() / name
+    # A long name is cut and gets a code at its end. Two long folders with the same beginning cannot be told apart, so none is taken then.
+    cut = list(projects().glob(name[:200] + "-*"))
+    return cut[0] if len(cut) == 1 else projects() / name
 
 
 def sessions_in(folder: Path) -> list[Path]:
@@ -37,13 +48,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--idle-after", type=float, default=5, metavar="MIN", help="a pause before your next message that is longer than this counts as idle (default 5)")
     p.add_argument("--version", action="version", version=f"byeongmok {__version__}")
     a = p.parse_args(argv)
-    if a.last < 0 or not 0 <= a.idle_after < 1e6:
-        p.error("--last and --idle-after cannot be negative")
+    if a.last < 0 or not 0 <= a.idle_after <= 1e6:
+        p.error("--last cannot be negative, and --idle-after must be from 0 to 1,000,000")
 
     paths: list[Path] = a.path
     if not paths:
-        folder = projects() / re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd()))
-        paths = sessions_in(folder)[:1]
+        paths = sessions_in(project_folder(str(Path.cwd())))[:1]
         if not paths:
             print("No Claude Code session was found for the current folder. Give a .jsonl file or a folder.", file=sys.stderr)
             return 2
@@ -72,17 +82,23 @@ def main(argv: list[str] | None = None) -> int:
         print("--html draws one session. Give a single .jsonl file.", file=sys.stderr)
         return 2
 
-    done, failed, problem = [], 0, ""
-    for f in files:
+    ready: dict[Path, dict] = {}
+    failed, problem = 0, ""
+    seen: set[str] | None = set() if many else None  # a resumed or forked session can begin with a copy of the older one
+    for f in sorted(files, key=lambda f: f.stat().st_mtime) if many else files:
         try:
-            done.append(session(f, text=not a.no_text, idle_after=round(a.idle_after * 60_000)))
+            ready[f] = session(f, text=not a.no_text, idle_after=round(a.idle_after * 60_000), done=seen)
         except ReadError as e:
             failed, problem = failed + 1, str(e)
+    done = [ready[f] for f in files if f in ready]
     if not done:
         print(problem if not many else f"None of the {failed} files has messages with a time.", file=sys.stderr)
         return 1
     out = summary(done, failed) if many else done[0]
-    print(json.dumps(out, ensure_ascii=False, indent=1) if a.json else summary_text(out) if many else session_text(out))
+    try:
+        print(json.dumps(out, ensure_ascii=False, indent=1) if a.json else summary_text(out) if many else session_text(out), flush=True)
+    except BrokenPipeError:  # the reader, such as head, has seen enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     if a.html:
         try:
             a.html.write_text(page(out), encoding="utf-8", errors="replace")

@@ -4,7 +4,9 @@ so work that ran beside something longer is never counted, and one millisecond i
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
+from itertools import accumulate
 
 from . import shell
 from .read import EDIT_TOOLS, Call
@@ -59,7 +61,20 @@ def _target(c: Call) -> str:
     return v if isinstance(v, str) and len(v) >= 4 else ""
 
 
-def _known(lane: Lane, c: Call, before: int) -> bool:
+class _Said:
+    """All text of a session in one string, so that a search is one step and not one per message."""
+
+    def __init__(self, said: list[tuple[int, str, bool]]):
+        self.times = [at for at, _, _ in said]  # in order, as read.py sorts by time
+        self.ends = [0, *accumulate(len(text) + 1 for _, text, _ in said)]
+        self.all = "\0".join(text for _, text, _ in said)
+        self.typed = [(at, text) for at, text, typed in said if typed]
+
+    def has(self, text: str, before: int) -> bool:
+        return self.all.find(text, 0, self.ends[bisect_left(self.times, before)]) >= 0
+
+
+def _known(said: _Said, c: Call, before: int) -> bool:
     """True when what the call asks for had already appeared in the session before a moment."""
     t = _target(c)
     forms = {t, t.replace("\\", "/")}
@@ -68,20 +83,21 @@ def _known(lane: Lane, c: Call, before: int) -> bool:
         if len(tail) > 2:
             forms |= {"/".join(tail[-2:]), "\\".join(tail[-2:])}
     elif c.name in ("Grep", "Glob") and isinstance(c.input.get("path"), str):
-        if not any(at < before and c.input["path"] in text for at, text, _ in lane.agent.said):
+        if not said.has(c.input["path"], before):
             return False
     name = re.split(r"[\\/]", t)[-1] if c.name == "Read" else ""
     whole = re.compile(rf"(?<![\w./\\-]){re.escape(name)}(?![\w-])") if len(name) > 4 else None
-    key = name or t  # part of every form, so most texts need only one search
-    return any(at < before and key in text and (any(f in text for f in forms) or (typed and whole and whole.search(text))) for at, text, typed in lane.agent.said)
+    return any(said.has(f, before) for f in forms) or bool(whole) and any(at < before and whole.search(text) for at, text in said.typed)
 
 
 def serial(lane: Lane) -> list[Finding]:
-    turns = _turns(lane.agent.calls)
+    turns, said = _turns(lane.agent.calls), _Said(lane.agent.said)
     trips = sorted(sum(lane.owned.get(t[0].message, {}).values()) for t in turns)
     typical = trips[(len(trips) - 1) // 4] if trips else 0
     out: list[Finding] = []
     group: list[Call] = []
+    asked: set[str] = set()  # targets and results of the group
+    results: list[str] = []
 
     def close() -> None:
         if len(group) < 2:
@@ -103,13 +119,15 @@ def serial(lane: Lane) -> list[Finding]:
         fits = len(t) == 1 and bool(_target(c)) and not c.unfinished
         if fits and group and turns[i - 1][-1] is group[-1]:
             name = re.split(r"[\\/]", _target(c))[-1]
-            between = [g for g in group if name in g.result or _target(c) in g.result or _target(g) == _target(c)]
-            spoken = any(typed and group[-1].asked < at < c.asked for at, _, typed in lane.agent.said)
-            if not between and not spoken and _known(lane, c, group[0].asked):
+            between = _target(c) in asked or any(name in text for text in results)
+            spoken = any(group[-1].asked < at < c.asked for at, _ in said.typed)
+            if not between and not spoken and _known(said, c, group[0].asked):
                 group.append(c)
+                asked.add(_target(c))
+                results.append(c.result)
                 continue
         close()
-        group = [c] if fits else []
+        group, asked, results = ([c], {_target(c)}, [c.result]) if fits else ([], set(), [])
     close()
     return out
 

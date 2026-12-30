@@ -69,9 +69,9 @@ def _notes(main: Lane, subs: list[Lane], skipped: int) -> list[str]:
     return out
 
 
-def session(path: Path, text: bool = True, idle_after: int = IDLE_AFTER) -> dict:
-    """Everything the outputs need. With text=False no command, path, name or description is in it."""
-    agent, sub_agents, skipped = read_session(path)
+def session(path: Path, text: bool = True, idle_after: int = IDLE_AFTER, done: set[str] | None = None) -> dict:
+    """Everything the outputs need. With text=False no command, path, name or description is in it. For done see read.py."""
+    agent, sub_agents, skipped = read_session(path, done)
     subs = [split(a, idle_after=idle_after, sub=True) for a in sub_agents]
     main = split(agent, subs, idle_after)
     zero = agent.start
@@ -119,6 +119,7 @@ def session(path: Path, text: bool = True, idle_after: int = IDLE_AFTER) -> dict
         "subagents": [lane(x, n) for x, n in zip(subs, names, strict=True)],
         "findings": findings,
         "notes": _notes(main, subs, skipped),
+        "copied_records": agent.copied,
     }
 
 
@@ -179,6 +180,7 @@ def summary(sessions: list[dict], unreadable: int = 0) -> dict:
     return {
         "sessions": [{k: d[k] for k in ("session", "start", "total_ms", "parts_ms", "saved_ms")} for d in sessions],
         "unreadable": unreadable,
+        "copied_records": sum(d["copied_records"] for d in sessions),
         "total_ms": total,
         "parts_ms": parts,
         "shown_ms": shares(parts, unit_for(total)),
@@ -199,6 +201,8 @@ def summary_text(d: dict) -> str:
     if most:
         out += ["", "Sessions with the most to save"]
         out += [f"  {x['session']}  {x['start']}  about {clock(x['saved_ms'], unit_for(x['saved_ms']))}" for x in most]
+    if d["copied_records"]:
+        out += ["", f"{d['copied_records']:,} record(s) are copies from another of these sessions, as after a fork. They are counted once."]
     if d["unreadable"]:
-        out += ["", f"{d['unreadable']} file(s) had no usable messages and were left out."]
+        out += ["", f"{d['unreadable']} file(s) had no usable messages of their own and were left out."]
     return "\n".join(out)
